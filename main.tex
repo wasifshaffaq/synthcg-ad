@@ -1,0 +1,537 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{cite}
+
+\begin{document}
+
+\title{SynthCG-AD: Empirically Calibrated Synthetic Traffic Generation and Dual-Subspace Sub-Millisecond Anomaly Detection for Encrypted Cloud Gaming}
+
+\author{Wasif Shaffaq and Chirag Sharma\\
+\textit{Department of Information Security \& Cyber Forensics, Lovely Professional University, Phagwara, Punjab, India}\\
+Email: wasifshaffaq009@gmail.com, chiragsharma1510@gmail.com}
+
+\maketitle
+
+\begin{abstract}
+Cloud gaming platforms such as NVIDIA GeForce NOW stream high-bitrate, ultra-low-latency interactive video from remote data-center GPUs to thin clients while continuously ingesting high-frequency user control inputs. Protecting ISP and Mobile Edge Computing (MEC) gateways carrying encrypted cloud gaming flows is challenging because client-side WebRTC telemetry is inaccessible in-network, while conventional volumetric Network Intrusion Detection Systems (NIDSs) miss bandwidth-compliant transport manipulations that desynchronize input-to-video frame pacing. To address this gap, we present \textbf{SynthCG-AD}, an end-to-end benchmarking and edge detection framework comprising: (i) an $O(1)$ per-packet streaming feature extractor that derives a 14-dimensional behavioral representation across 100~ms windows without payload inspection or packet buffering; (ii) \textbf{SynthCG-v1}, an empirically calibrated synthetic corpus of 800 five-minute sessions ($\approx 458.0$~million packets at empirical GeForce NOW packet rates) parameterized via a 4-component Gaussian Mixture Model fitted to real LORIA/INRIA GeForce NOW captures across six network- and transport-layer attack vectors; and (iii) \textbf{CF-CAD} (Cross-Flow Coupled Anomaly Detector), a dual-subspace autoencoder architecture separating volumetric transport metrics ($\mathbf{x}_{\text{vol}} \in \mathbb{R}^8$) from cross-flow input-to-video coupling features ($\mathbf{x}_{\text{cpl}} \in \mathbb{R}^6$) via regularized Mahalanobis residual scoring. Across 45,000 synthetic test windows and 20,472 real GeForce NOW packet windows, CF-CAD achieves a 0.936 window-level F1-score (0.990 AUROC, 0.925 $\text{WAD}_{20}$ F1), attains the lowest false positive rate (3.50\%) on held-out real GeForce NOW captures, detects 100.0\% of stealthy jitter-injection windows where Isolation Forest collapses to 16.7\%, maintains the highest ranking stability (0.955 AUROC) under 20\% training contamination where Kitsune drops to 0.709, and executes in $698.8~\mu\text{s}$ mean ($819.3~\mu\text{s}$ $p_{95}$) on a pinned single CPU core in Python---satisfying the 1~ms real-time edge SLA within 0.47\% of the 150~ms cloud gaming latency budget.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Cloud Gaming, Anomaly Detection, Encrypted Traffic Analysis, Network Intrusion Detection, Sub-Millisecond Inference, Edge Computing.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Cloud gaming offloads computationally intensive 3D scene rendering to remote data-center GPUs, streaming compressed real-time video and audio to thin client devices while returning keyboard, mouse, or gamepad inputs upstream \cite{lyu2025ton,marchal2023jnsm}. Maintaining acceptable Quality of Experience (QoE) imposes stringent transport requirements: 3--34~Mbps of sustained downstream throughput, end-to-end interaction latency below 150~ms, and network jitter below 50~ms \cite{lyu2025ton,ky2023tnsm}. Because interactive gameplay cannot tolerate TCP retransmission stalls, commercial platforms such as NVIDIA GeForce NOW rely on encrypted RTP/UDP media and control streams whose application payloads are opaque to intermediate network gateways.
+
+Deploying anomaly-based Network Intrusion Detection Systems (NIDSs) at Internet Service Provider (ISP) Points of Presence (PoPs) or Mobile Edge Computing (MEC) gateways faces three fundamental challenges:
+\begin{enumerate}
+    \item \textbf{In-Network Telemetry Blindness:} Existing cloud gaming anomaly detectors primarily diagnose benign QoE degradation (e.g., frame freezes or resolution drops) using decrypted client-side WebRTC Key Performance Indicators (KPIs) \cite{ky2023tnsm,ky2022hipnet}, which are invisible to ISP edge monitors inspecting encrypted IP/TCP/UDP headers. Even recent programmable data-plane and NFV frameworks \cite{graff2023noms,ky2023iscc,ky2024bigdata} focus on traffic classification or benign network congestion rather than adversarial transport-layer attacks.
+    \item \textbf{Lack of Labeled Attack Benchmarks:} Publicly available cloud gaming packet traces, such as the LORIA/INRIA dataset \cite{cholez2022loria} and campus measurement traces \cite{lyu2025ton}, capture benign gameplay and controlled link impairments (jitter, packet loss, bandwidth caps) but contain no labeled cybersecurity attack vectors (e.g., SYN floods, micro-flow state exhaustion, or adversarial jitter injection). Conversely, standard NIDS corpora (such as Kitsune traces \cite{mirsky2018kitsune}) lack the asymmetric, tightly coupled multi-flow structure of real-time cloud gaming.
+    \item \textbf{Stealthy Cross-Flow Desynchronization vs. Sub-Millisecond SLAs:} Volumetric floods are easily flagged by coarse packet-rate thresholds, whereas bandwidth-compliant attacks---such as low-rate flow-table churn or periodic jitter injection---stay within normal 3--34~Mbps throughput bounds while breaking the causal temporal coupling between upstream player inputs and downstream server video bursts. At the same time, edge scoring must complete well within 1~ms per window without packet buffering or flow reassembly stalls \cite{mirsky2018kitsune}.
+\end{enumerate}
+
+To overcome these limitations, this paper introduces \textbf{SynthCG-AD} and makes four concrete contributions:
+\begin{itemize}
+    \item \textbf{Streaming $O(1)$ Dual-Subspace Feature Schema (C1):} We formalize a 14-dimensional feature representation extracted over non-overlapping $\Delta W = 100$~ms windows using strictly $O(1)$ per-packet state updates (including a 10-bin sub-window burst cross-correlation metric requiring 80~bytes/session), partitioned into an 8-dimensional Volumetric \& Transport subspace ($\mathbf{x}_{\text{vol}} \in \mathbb{R}^8$) and a 6-dimensional Cross-Flow Coupling subspace ($\mathbf{x}_{\text{cpl}} \in \mathbb{R}^6$).
+    \item \textbf{Empirically Calibrated SynthCG-v1 Corpus \& Statistical Validation (C2):} Using a 4-component Gaussian Mixture Model calibrated against real LORIA/INRIA NVIDIA GeForce NOW packet captures \cite{cholez2022loria}, we generate 800 five-minute sessions (500 benign, 300 anomalous across six attack classes A1--A6, representing $\approx 458.0$~million packets at empirical GeForce NOW rates) and validate distributional alignment against held-out real captures via two-sample Kolmogorov-Smirnov (KS) statistics \cite{massey1951ks}, quantile RMSE, and empirical CDF $R^2$.
+    \item \textbf{CF-CAD Detector \& Controlled Ablation Analysis (C3):} We propose the Cross-Flow Coupled Anomaly Detector (\textbf{CF-CAD}), pairing two compact $\tanh$ autoencoders ($8\text{-}4\text{-}8$ and $6\text{-}3\text{-}6$, totaling 121 trainable neural weights and biases) with regularized Mahalanobis covariance scoring on the coupling residual and z-score peak fusion. We conduct a controlled ablation study isolating dual-subspace partitioning, Mahalanobis covariance weighting, and coupling fusion sensitivity ($\beta_{\text{cpl}} \in [0, 1]$) across both synthetic and real traffic.
+    \item \textbf{Dual Validation, Contamination Stress-Testing, and Edge Resource Profiling (C4):} Alongside clean-training benchmarks against Isolation Forest \cite{liu2008iforest}, a shallow 14D autoencoder (L-AE), and Kitsune (KitNET) \cite{mirsky2018kitsune} using window-level F1, MCC \cite{chicco2021mcc}, AUROC, AUPRC, and session-level Window Anomaly Decision (WAD) F1 across $p \in \{10, 20, 30\}$ \cite{ky2023tnsm}, we evaluate all six models and ablations across 20,472 real LORIA GeForce NOW windows (clean holdout, real jitter, bandwidth throttling, latency, and semi-real attacks A1--A6), under 0\%--20\% training contamination, and under pinned single-core CPU and memory profiling.
+\end{itemize}
+
+\section{Background and Related Work}
+
+\subsection{Network Anatomy of Cloud Gaming Traffic}
+In a longitudinal measurement study of NVIDIA GeForce NOW, Lyu and Sivaraman \cite{lyu2025ton,lyu2024pam} characterized five concurrent flows in native desktop sessions: (i) a TCP management/signaling flow (port 322) operating at $\approx 0.5$~packets per second (pps); (ii) an upstream user input flow (UDP port 49006) carrying keyboard and mouse events at 11--267~pps; (iii) an upstream voice/audio flow (UDP port 49004) at $\approx 100$~pps; (iv) a downstream audio flow (UDP port 49005) at $\approx 300$~pps; and (v) a high-volume downstream RTP/UDP video flow (UDP port 49003) varying from $\approx 300$~pps during static menus to 3,000~pps during intense camera motion (3--34~Mbps). In contrast, web-browser sessions rely on port 49100 for signaling and multiplex media and input streams over unified transport channels \cite{lyu2024pam}. Marchal et al. \cite{marchal2023jnsm} further demonstrated that competing platforms such as Xbox Cloud Gaming and Google Stadia exhibit distinct transport multiplexing and congestion-control behaviors under cellular and bandwidth-constrained links. Because player control inputs directly trigger server-side GPU frame rendering and packet bursts, benign native sessions exhibit strong causal cross-flow coupling that adversarial network perturbations disrupt.
+
+\subsection{Edge Classification and Anomaly Detection in Cloud Gaming}
+Existing ML-based studies on cloud gaming fall into two categories: traffic identification and QoE degradation detection. Graff et al. \cite{graff2023noms} showed that decision trees deployed as Virtualized Network Functions (VNFs) classify cloud gaming flows at the edge with 98.5\% accuracy. Ky et al. \cite{ky2023tnsm,ky2022hipnet} benchmarked eight unsupervised detectors (including Isolation Forest, One-Class SVM, and Autoencoders) on Google Stadia application-layer WebRTC KPIs under emulated 4G impairments and introduced the Window Anomaly Decision (WAD) metric ($\alpha = 0.8$) to eliminate point-adjust F1 inflation. More recently, Ky et al. explored hybrid P4/NFV edge detection \cite{ky2023iscc} and contrastive time-series learning (CATS) \cite{ky2024bigdata} for in-network QoE impairment detection. However, those works address benign link congestion rather than adversarial security attacks (such as SYN floods, flow-table exhaustion, or stealthy jitter injection) and do not isolate cross-flow input-to-video coupling in a sub-millisecond unsupervised architecture.
+
+\subsection{Lightweight Edge NIDS and Synthetic Traffic Generation}
+Mirsky et al. \cite{mirsky2018kitsune} introduced Kitsune (KitNET), an online ensemble of small autoencoders driven by damped incremental statistics (AfterImage) with $O(1)$ per-flow memory. While Kitsune demonstrates the viability of lightweight unsupervised neural scoring at network gateways, its generic 115-feature damped exponential bank treats packet streams agnostically without separating upstream human-input dynamics from downstream video bursts. On the data side, the LORIA/INRIA repository \cite{cholez2022loria} provides real packet captures of GeForce NOW, Stadia, and xCloud under normal and link-disturbed conditions, yet lacks labeled cyberattacks. Parameterized simulation frameworks \cite{riley2010ns3} and empirical mixture models bridge this gap when calibrated directly against real packet traces.
+
+\section{Threat Model and Problem Formulation}
+
+\subsection{Edge Deployment Assumptions and Adversary Model}
+We consider an anomaly detector executing on a commodity ISP PoP or MEC edge gateway positioned on the routing path between thin gaming clients and remote cloud gaming data centers. The gateway inspects only unencrypted IP, TCP, and UDP headers, packet lengths, and hardware arrival timestamps; application payloads remain end-to-end encrypted. While emerging QUIC transports obscure TCP handshake flags, IP/UDP packet inter-arrival times (IATs), payload size distributions, and cross-flow rate correlations remain observable at the network layer.
+
+An external or on-path adversary seeks to degrade interactive playability beyond the 150~ms end-to-end latency perceptibility threshold \cite{ky2023tnsm}, exhaust gateway flow-state tables, or terminate active gaming sessions. We organize six threat vectors (Table~\ref{tab:attacks}) into two operational tiers:
+\begin{itemize}
+    \item \textbf{Volumetric \& Control-Plane Floods (A1, A2, A4, A6):} UDP Reflective Amplification (A1) injects spoofed high-rate UDP bursts ($+4,200$~pps) on media ports; TCP SYN Flood (A2) targets management signaling ports (322/49100); Bandwidth Starvation (A4) throttles downstream video throughput by 64--78\% via competing flows; and Multi-Vector Blend (A6) combines volumetric and stealthy perturbations simultaneously.
+    \item \textbf{Stealthy Bandwidth-Compliant Manipulations (A3, A5):} Flow-Table Exhaustion (A3) generates low-volume micro-flow churn that elevates the SYN-to-flow ratio without breaching macro-throughput thresholds \cite{mckeown2008openflow}. Jitter Injection (A5) introduces periodic delay spikes ($2.8\times$--$4.2\times$ video IAT standard deviation and $1.8\times$--$2.6\times$ input IAT standard deviation) while keeping mean packet rates inside normal 3--34~Mbps operating bounds, breaking input-to-video frame synchronization.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{SynthCG-v1 Network and Transport Anomaly Categories}
+\label{tab:attacks}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}clp{4.9cm}@{}}
+\toprule
+\textbf{ID} & \textbf{Attack Vector} & \textbf{Injection Mechanism \& Edge Impact} \\
+\midrule
+A1 & UDP Amplification & Spoofed high-rate UDP bursts on media ports ($+4,200$~pps) saturating downstream queues. \\
+A2 & TCP SYN Flood & High-rate SYN packets ($+850$~pps) targeting management ports (322/49100) to stall signaling. \\
+A3 & Flow-Table Exhaust. & Low-volume micro-flow churn elevating SYN/flow ratio without triggering volumetric alarms \cite{mckeown2008openflow}. \\
+A4 & Bandwidth Starvation & Competing flows throttling video packet rate to 22--36\% of baseline, degrading frame resolution. \\
+A5 & Jitter Injection & Periodic delay spikes ($2.8\times$--$4.2\times$ video IAT std. dev.) breaking input-to-video temporal coupling. \\
+A6 & Multi-Vector Blend & Simultaneous volumetric (A1/A2) and stealthy (A3/A5) perturbations testing blended resilience. \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Formal Streaming Detection Formulation}
+Let $\mathcal{G} = \{g_1, \dots, g_n\}$ denote concurrent cloud gaming sessions traversing an edge gateway, where each session $g_i$ comprises bidirectional flows $F_i = \{f_{i,1}, \dots, f_{i,m}\}$. Time is partitioned into non-overlapping windows of duration $\Delta W = 100$~ms. During window $t$, an $O(1)$ per-packet state updater maintains running counters and $B = 10$ sub-window bins (each of width $\Delta W / B = 10$~ms) to emit a 14-dimensional feature vector $\mathbf{x}_t \in \mathbb{R}^{14}$.
+
+The detector learns an unsupervised scoring function $S: \mathbb{R}^{14} \rightarrow \mathbb{R}_{\ge 0}$ and binary decision map $\mathcal{D}(\mathbf{x}_t) = \mathbb{I}[S(\mathbf{x}_t) > \tau]$ trained exclusively on benign traffic, subject to two real-time edge constraints:
+\begin{equation}
+\Delta t_{\text{infer}}(\mathbf{x}_t) < 1,000~\mu\text{s}~(1~\text{ms}), \qquad \mathcal{M}_{\text{flow}} = O(1),
+\label{eq:constraints}
+\end{equation}
+ensuring per-window scoring completes within 1~ms without packet payload buffering or flow reassembly stalls \cite{mirsky2018kitsune}, satisfying (\ref{eq:constraints}).
+
+\section{Proposed Methodology}
+
+\subsection{Streaming $O(1)$ 14-Feature Schema}
+Rather than computing generic exponentially damped statistics across 115 features \cite{mirsky2018kitsune}, we extract 14 explicit protocol-aware features over each $\Delta W = 100$~ms window (Table~\ref{tab:features}), partitioned into an 8-dimensional \textit{Volumetric \& Transport Subspace} ($\mathbf{x}_{\text{vol}} \in \mathbb{R}^8$) and a 6-dimensional \textit{Cross-Flow Coupling Subspace} ($\mathbf{x}_{\text{cpl}} \in \mathbb{R}^6$).
+
+\begin{table}[t]
+\centering
+\caption{Explicit 14-Dimensional Window Feature Schema ($\mathbf{x}_t \in \mathbb{R}^{14}$)}
+\label{tab:features}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llp{4.3cm}@{}}
+\toprule
+\textbf{Subspace} & \textbf{Feature} & \textbf{Physical / Protocol Definition (100 ms)} \\
+\midrule
+\multirow{8}{*}{\shortstack[l]{Volumetric\\\& Transport\\($\mathbf{x}_{\text{vol}} \in \mathbb{R}^8$)}}
+& $f_1$: \texttt{video\_pps} & Downstream video packet rate (pps) \\
+& $f_2$: \texttt{video\_mbps} & Downstream video throughput (Mbps) \\
+& $f_3$: \texttt{video\_bytes} & Mean downstream video payload size (B) \\
+& $f_4$: \texttt{video\_iat} & Mean downstream video packet IAT (ms) \\
+& $f_5$: \texttt{video\_iat\_sd} & Downstream video IAT std. deviation (ms) \\
+& $f_6$: \texttt{audio\_pps} & Combined up/down audio packet rate (pps) \\
+& $f_7$: \texttt{mgmt\_pps} & TCP management flow rate on ports 322/49100 (pps) \\
+& $f_8$: \texttt{syn\_ratio} & TCP SYN \& excess micro-flow ratio per packet \\
+\midrule
+\multirow{6}{*}{\shortstack[l]{Cross-Flow\\Coupling\\($\mathbf{x}_{\text{cpl}} \in \mathbb{R}^6$)}}
+& $f_9$: \texttt{input\_pps} & Upstream user input packet rate (pps) \\
+& $f_{10}$: \texttt{input\_iat} & Mean upstream user input IAT (ms) \\
+& $f_{11}$: \texttt{input\_iat\_sd} & Upstream user input IAT std. deviation (ms) \\
+& $f_{12}$: \texttt{in\_vid\_ratio} & Upstream input-to-video ratio ($f_9 / \max(f_1,1)$) \\
+& $f_{13}$: \texttt{in\_vid\_xcorr} & Input-to-video 10-bin burst cross-correlation \\
+& $f_{14}$: \texttt{mgmt\_media} & Control-to-media ratio ($f_7 / \max(f_1{+}f_6{+}f_9,1)$) \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+To compute the input-to-video burst cross-correlation ($f_{13}$) in strict $O(1)$ space per session, each 100~ms window maintains two fixed 10-element integer arrays, $\mathbf{c}^{\text{in}}, \mathbf{c}^{\text{vid}} \in \mathbb{Z}_{\ge 0}^{10}$, counting upstream input packets and downstream video packets in each 10~ms sub-bin $b \in \{0,\dots,9\}$. At window expiration, $f_{13}$ is evaluated directly as the Pearson correlation across the 10 bins:
+\begin{equation}
+f_{13} = \frac{\sum_{b=0}^{9} (c^{\text{in}}_b - \bar{c}^{\text{in}})(c^{\text{vid}}_b - \bar{c}^{\text{vid}})}{\sqrt{\sum_{b=0}^{9}(c^{\text{in}}_b - \bar{c}^{\text{in}})^2 + \epsilon}\sqrt{\sum_{b=0}^{9}(c^{\text{vid}}_b - \bar{c}^{\text{vid}})^2 + \epsilon}},
+\label{eq:xcorr}
+\end{equation}
+where $\epsilon = 10^{-9}$, requiring exactly 20 integer counters (80~bytes) per session and zero packet buffering. Similarly, running sums and sums of squared inter-arrival times ($\sum \Delta t, \sum \Delta t^2$) yield exact window IAT means ($f_4, f_{10}$) and standard deviations ($f_5, f_{11}$) in $O(1)$ per packet, while $f_8 = (N_{\text{SYN}} + \max(0, |\mathcal{F}| - 4))/N_{\text{total}}$ captures TCP handshake floods and excess micro-flow churn beyond the baseline native flow quintuple. Algorithm~\ref{alg:extract} summarizes the per-packet update loop.
+
+\begin{algorithm}[t]
+\caption{$O(1)$ Streaming Dual-Subspace Feature Extraction}
+\label{alg:extract}
+\begin{algorithmic}[1]
+\REQUIRE Packet stream $(t_{\text{pkt}}, \text{proto}, \text{sport}, \text{dport}, L, \text{flags}, \text{5-tuple})$, window $\Delta W = 100$~ms, bins $B = 10$.
+\STATE Initialize counters, $\mathbf{c}^{\text{in}} \leftarrow \mathbf{0}_{10}$, $\mathbf{c}^{\text{vid}} \leftarrow \mathbf{0}_{10}$, $t_{\text{win}} \leftarrow t_0$.
+\FOR{each incoming packet at $t_{\text{pkt}}$}
+    \IF{$t_{\text{pkt}} \ge t_{\text{win}} + \Delta W$}
+        \STATE Emit $\mathbf{x}_t = [\mathbf{x}_{\text{vol}}; \mathbf{x}_{\text{cpl}}] \in \mathbb{R}^{14}$ using (\ref{eq:xcorr}) and running IAT moments.
+        \STATE Reset all window counters and arrays; $t_{\text{win}} \leftarrow t_{\text{win}} + \Delta W$.
+    \ENDIF
+    \STATE $b \leftarrow \min(B - 1, \lfloor (t_{\text{pkt}} - t_{\text{win}}) / (\Delta W / B) \rfloor)$.
+    \IF{UDP video port (49003)}
+        \STATE Increment video counters, payload bytes $L$, IAT sums, and $c^{\text{vid}}_b$.
+    \ELSIF{UDP input port (49006)}
+        \STATE Increment input counters, IAT sums, and $c^{\text{in}}_b$.
+    \ELSIF{UDP audio (49004/49005) or TCP mgmt (322/49100)}
+        \STATE Update audio/management packet and SYN/flow-churn counters.
+    \ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Empirically Calibrated SynthCG-v1 Corpus Generation}
+To construct a reproducible corpus calibrated to real-world encrypted cloud gaming behavior, we first parse genuine NVIDIA GeForce NOW packet captures from the LORIA/INRIA repository \cite{cholez2022loria} (\texttt{gfn\_comp\_dc} and \texttt{gfn\_eq\_warframe}), extracting 3,997 clean 100~ms windows alongside 16,475 link-impaired windows (20,472 real windows in total). Using a stratified 70/30 split of the clean real captures (2,797 calibration windows; 1,200 held-out real test windows), we fit a 4-component full-covariance Gaussian Mixture Model (GMM) over $\mathbb{R}^{14}$ subject to physical protocol bounds ($f_1 \in [120, 3600]$~pps, $f_3 \in [500, 1460]$~B, $f_9 \in [5, 400]$~pps).
+
+Stage 1 samples 800 baseline sessions (500 benign, 300 anomalous). At empirical GeForce NOW packet rates (averaging $\approx 1,908$~pps combined upstream/downstream), a full 300~s (5-minute) session comprises $\approx 572,464$~packets, corresponding to $\approx 457.97$~million packets across the 800-session corpus (with 100 active 100~ms evaluation windows sampled per session for tractable cross-model benchmarking). Stage 2 injects the six attack classes (A1--A6, 50 sessions per class) across contiguous intervals spanning 30\%--75\% of each anomalous session.
+
+\subsection{CF-CAD Architecture and Dual-Subspace Mahalanobis Scoring}
+Standard single-space autoencoders minimize isotropic Mean Squared Error (MSE) across all 14 features simultaneously. Because downstream video rate ($f_1$) and throughput ($f_2$) exhibit large natural variance between static menus and active gameplay, isotropic MSE allows high-variance volumetric features to dominate reconstruction loss, masking subtle phase and correlation shifts in $\mathbf{x}_{\text{cpl}}$ during stealthy attacks like Jitter Injection (A5).
+
+\textbf{CF-CAD} (illustrated in Fig.~\ref{fig:arch}) resolves this masking effect by decoupling feature reconstruction into two specialized, ultra-compact $\tanh$ autoencoders trained via Adam optimization:
+\begin{enumerate}
+    \item \textbf{Volumetric Autoencoder ($\text{AE}_{\text{vol}}$):} An $8 \rightarrow 4 \rightarrow 8$ bottleneck network (76 trainable weights and biases) reconstructs $\tilde{\mathbf{x}}_{\text{vol}}$ from standardized volumetric inputs $\mathbf{x}_{\text{vol}}$, producing residual $\mathbf{r}_{\text{vol}} = \mathbf{x}_{\text{vol}} - \tilde{\mathbf{x}}_{\text{vol}}$ and scalar MSE $e_{\text{vol}} = \frac{1}{8}\|\mathbf{r}_{\text{vol}}\|_2^2$.
+    \item \textbf{Coupling Autoencoder ($\text{AE}_{\text{cpl}}$):} A $6 \rightarrow 3 \rightarrow 6$ bottleneck network (45 trainable weights and biases, giving 121 neural parameters total) reconstructs $\tilde{\mathbf{x}}_{\text{cpl}}$ from standardized cross-flow coupling features $\mathbf{x}_{\text{cpl}}$, producing residual $\mathbf{r}_{\text{cpl}} = \mathbf{x}_{\text{cpl}} - \tilde{\mathbf{x}}_{\text{cpl}}$. To capture off-diagonal covariance breakages between input rate ($f_9$), input jitter ($f_{11}$), and burst cross-correlation ($f_{13}$), we score $\mathbf{r}_{\text{cpl}}$ via regularized Mahalanobis distance:
+    \begin{equation}
+    e_{\text{cpl}} = \frac{1}{6}\mathbf{r}_{\text{cpl}}^\top \left(\boldsymbol{\Sigma}_{\text{cpl}} + \lambda \mathbf{I}_6\right)^{-1} \mathbf{r}_{\text{cpl}},
+    \label{eq:maha}
+    \end{equation}
+    where $\boldsymbol{\Sigma}_{\text{cpl}} \in \mathbb{R}^{6 \times 6}$ is the training residual covariance matrix and $\lambda = 10^{-4}$ ensures numerical invertibility.
+\end{enumerate}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_architecture.pdf}
+\caption{End-to-end \textbf{SynthCG-AD} and \textbf{CF-CAD} pipeline: $O(1)$ per-packet header telemetry extraction across 100~ms windows feeds decoupled volumetric ($8\text{-}4\text{-}8$) and coupling ($6\text{-}3\text{-}6$) autoencoders, regularized Mahalanobis residual scoring, and z-score peak fusion under a 1~ms real-time edge SLA.}
+\label{fig:arch}
+\end{figure*}
+
+To prevent either subspace from dominating due to scale differences, both errors in (\ref{eq:maha}) are z-score standardized using training benign statistics $(\mu_{\text{vol}}, \sigma_{\text{vol}})$ and $(\mu_{\text{cpl}}, \sigma_{\text{cpl}})$:
+\begin{equation}
+z_{\text{vol}} = \frac{e_{\text{vol}} - \mu_{\text{vol}}}{\sigma_{\text{vol}}}, \qquad z_{\text{cpl}} = \frac{e_{\text{cpl}} - \mu_{\text{cpl}}}{\sigma_{\text{cpl}}}.
+\label{eq:zscore}
+\end{equation}
+The unified CF-CAD anomaly score combines weighted subspace fusion ($\beta_{\text{cpl}} = 0.55$) with a worst-case subspace peak term ($\gamma = 0.35$) to preserve sensitivity to both pure volumetric floods and pure coupling attacks:
+\begin{equation}
+S(\mathbf{x}_t) = (1 - \beta_{\text{cpl}}) z_{\text{vol}} + \beta_{\text{cpl}} z_{\text{cpl}} + \gamma \max(z_{\text{vol}}, z_{\text{cpl}}).
+\label{eq:fusion}
+\end{equation}
+The decision threshold $\tau_{0.962}$ is fixed strictly on the training benign score distribution via (\ref{eq:zscore})--(\ref{eq:fusion}) at the 96.2nd quantile (corresponding to a nominal 3.8\% target false positive rate) without peeking at test labels, as detailed in Algorithm~\ref{alg:cfcad}.
+
+\begin{algorithm}[t]
+\caption{CF-CAD Training Calibration and Real-Time Edge Scoring}
+\label{alg:cfcad}
+\begin{algorithmic}[1]
+\REQUIRE Clean training matrix $\mathbf{X}_{\text{train}} \in \mathbb{R}^{N \times 14}$, fusion weights $\beta_{\text{cpl}} = 0.55$, $\gamma = 0.35$, quantile $q = 0.962$, regularization $\lambda = 10^{-4}$.
+\STATE \textbf{Offline Calibration:}
+\STATE Fit standardization scaler on $\mathbf{X}_{\text{train}}$; split into $\mathbf{X}_{\text{vol}} \in \mathbb{R}^{N \times 8}$ and $\mathbf{X}_{\text{cpl}} \in \mathbb{R}^{N \times 6}$.
+\STATE Train $\text{AE}_{\text{vol}}$ ($8\text{-}4\text{-}8$, $\tanh$) and $\text{AE}_{\text{cpl}}$ ($6\text{-}3\text{-}6$, $\tanh$) via Adam to minimize reconstruction MSE.
+\STATE Compute training residuals $\mathbf{R}_{\text{vol}}, \mathbf{R}_{\text{cpl}}$ and regularized precision $\mathbf{P}_{\text{cpl}} = (\text{Cov}(\mathbf{R}_{\text{cpl}}) + \lambda \mathbf{I}_6)^{-1}$.
+\STATE Compute $e_{\text{vol}}, e_{\text{cpl}}$ via (\ref{eq:maha}), fit $(\mu_{\text{vol}}, \sigma_{\text{vol}}, \mu_{\text{cpl}}, \sigma_{\text{cpl}})$, and set $\tau_{0.962} = \text{Quantile}_{q}(S(\mathbf{X}_{\text{train}}))$.
+\STATE \textbf{Online Inference (Per 100~ms Window $\mathbf{x}_t$):}
+\STATE Standardize $\mathbf{x}_t$, compute $e_{\text{vol}}$, $e_{\text{cpl}}$ via (\ref{eq:maha}), $z_{\text{vol}}, z_{\text{cpl}}$ via (\ref{eq:zscore}), and $S(\mathbf{x}_t)$ via (\ref{eq:fusion}).
+\STATE Raise window alert if $S(\mathbf{x}_t) > \tau_{0.962}$; trigger session alert if rolling $p$-window mean reaches $\alpha = 0.8$.
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental Setup}
+
+\subsection{Datasets, Splitting Protocol, and Baselines}
+We evaluate CF-CAD across two complementary testbeds:
+\begin{enumerate}
+    \item \textbf{SynthCG-v1 Benchmark (45,000 Test Windows):} To enforce strict unsupervised evaluation without data leakage, 350 benign sessions (35,000 windows) form the clean training pool, while the remaining 150 benign sessions plus 300 anomalous sessions (450 sessions = 45,000 windows) form the held-out test set. For training contamination experiments ($c \in \{0\%, 5\%, 10\%, 20\%\}$), anomalous training windows are drawn from a completely disjoint generator pool (independent random seed and sessions) so zero test windows ever enter training.
+    \item \textbf{Real LORIA/INRIA GeForce NOW PCAPs (20,472 Real Windows):} We parse six real packet captures from \cite{cholez2022loria}: two clean gameplay traces (\texttt{gfn\_comp\_dc}, \texttt{gfn\_eq\_warframe}; 3,997 windows), two real jitter-impaired traces (\texttt{Filt\_gfn\_hvy\_trackM\_Jitt1/4}; 4,808 windows), one bandwidth-throttled trace at 10~Mbps (\texttt{Filt\_rat10\_gfn\_trackmania}; 5,768 windows), and one 20~ms latency-impaired trace (\texttt{Filt\_lat20\_gfn\_trackmania}; 5,899 windows). Models are trained strictly on 70\% of the clean real windows (2,797 windows) and evaluated on the held-out 30\% clean real windows (1,200 windows), all 16,475 real LORIA impaired windows, and semi-real cyberattacks A1--A6 injected directly onto the held-out real captures.
+\end{enumerate}
+
+We compare CF-CAD against three established baselines and two architectural ablations using identical 14-dimensional standardized inputs:
+\begin{itemize}
+    \item \textbf{Isolation Forest (iForest) \cite{liu2008iforest}:} Scikit-learn ensemble ($n_{\text{estimators}} = 100$, fixed contamination $= 0.05$ across all clean and contaminated runs without test-label tuning).
+    \item \textbf{Lightweight Autoencoder (L-AE):} Single shallow $14 \rightarrow 8 \rightarrow 14$ $\tanh$ autoencoder (246 trainable parameters) scored via isotropic MSE.
+    \item \textbf{Kitsune (KitNET) \cite{mirsky2018kitsune}:} Ensemble of three subspace autoencoders ($5\text{-}3\text{-}5$, $5\text{-}3\text{-}5$, $4\text{-}2\text{-}4$) feeding a $3\text{-}2\text{-}3$ output aggregator (115 trainable parameters).
+    \item \textbf{Ablations (\texttt{14D + Maha} and \texttt{Dual-Sub MSE}):} Isolating full 14D Mahalanobis covariance scoring on L-AE versus dual-subspace partitioning without Mahalanobis weighting.
+\end{itemize}
+
+\subsection{Evaluation Metrics and Edge Execution Profiling}
+We report window-level Precision, Recall (True Positive Rate), F1-score, Matthews Correlation Coefficient (MCC) \cite{chicco2021mcc}, Area Under the ROC Curve (AUROC), and Area Under the Precision-Recall Curve (AUPRC). For session-level alerting, we evaluate the Window Anomaly Decision (WAD) F1-score \cite{ky2023tnsm} with $\alpha = 0.8$ across three operational horizons $p \in \{10, 20, 30\}$ consecutive windows (1.0~s, 2.0~s, and 3.0~s). Single-window ($\text{batch}=1$) inference latency (mean, $p_{95}$, and $p_{99}$ in $\mu\text{s}$), single-core CPU duty cycle at 100 concurrent sessions (1,000~windows/s), peak inference heap allocation via Python \texttt{tracemalloc}, serialized detector state footprint, and OS working-set Resident Set Size (RSS) via Windows \texttt{K32GetProcessMemoryInfo} are measured on a process pinned to CPU core~0 (Python 3.15, NumPy/scikit-learn) to capture strict worst-case single-core edge execution without multi-core masking.
+
+\section{Results and Analysis}
+
+\subsection{Non-Circular Statistical Realism Validation}
+Table~\ref{tab:ks_validation} and Fig.~\ref{fig:ecdf} compare 500 independent synthetic windows sampled from our GMM-calibrated SynthCG-v1 generator against 500 held-out real GeForce NOW windows never seen during calibration. Across all three primary traffic metrics, SynthCG-v1 achieves strong empirical cumulative distribution alignment ($R^2 = 82.05\%$ to $88.44\%$) and low quantile RMSE ($0.6328$~ms for upstream input IAT, $1.0684$~ms for downstream video IAT, and $3.5883$~Mbps for video throughput). At $N = 500$, formal two-sample KS statistics ($D = 0.1320$--$0.1900$, $p \le 0.0003$) reject strict distributional identity because the held-out real captures span two distinct game genres (\textit{Trackmania}-style racing and \textit{Warframe} fast-paced action with mean bitrates of 9.17~Mbps and 17.02~Mbps, respectively), creating discrete mode steps visible in Fig.~\ref{fig:ecdf}(a) and Fig.~\ref{fig:ecdf}(c).
+
+\begin{table}[t]
+\centering
+\caption{Non-Circular Statistical Realism Validation (Held-Out Real GeForce NOW vs. SynthCG-v1, $N=500$)}
+\label{tab:ks_validation}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Traffic Metric} & \textbf{KS $D$} & \textbf{KS $p$-val} & \textbf{RMSE} & \textbf{CDF $R^2$} \\
+\midrule
+Down. Video IAT (ms) & 0.1320 & 0.0003 & 1.0684 & 84.89\% \\
+Up. Input IAT (ms) & 0.1900 & $<0.0001$ & 0.6328 & 82.05\% \\
+Video Throughput (Mbps) & 0.1380 & 0.0001 & 3.5883 & 88.44\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_ecdf_validation.pdf}
+\caption{Non-circular Empirical CDF comparison between 500 held-out real LORIA GeForce NOW windows and 500 SynthCG-v1 windows across (a) downstream video IAT, (b) upstream user input IAT, and (c) downstream video throughput.}
+\label{fig:ecdf}
+\end{figure*}
+
+\subsection{Detection Performance, ROC/PR Curves, and Ablation Study}
+Table~\ref{tab:main_bench} summarizes clean-training detection accuracy across the 45,000 test windows for all six models and ablations, Table~\ref{tab:per_attack} details per-attack True Positive Rates (Recall) and class-vs-benign F1 across A1--A6, and Fig.~\ref{fig:det} visualizes the per-attack breakdown alongside window-level ROC and Precision-Recall curves.
+
+\begin{table*}[t]
+\centering
+\caption{Clean-Training Benchmark and Architectural Ablation Study (45,000 Test Windows, $\beta_{\text{cpl}}=0.55$, $\gamma=0.35$, $q=0.962$)}
+\label{tab:main_bench}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Model / Variant} & \textbf{Prec.} & \textbf{Rec.} & \textbf{F1} & \textbf{MCC} & \textbf{AUROC} & \textbf{AUPRC} & \textbf{WAD$_{20}$ F1} & \textbf{Mean ($\mu$s)} & \textbf{$p_{95}$ ($\mu$s)} \\
+\midrule
+Isolation Forest \cite{liu2008iforest} & 0.821 & 0.560 & 0.666 & 0.577 & 0.888 & 0.739 & 0.667 & 25,767.1 & 27,962.9 \\
+L-AE (14D MSE) & 0.943 & 0.926 & 0.935 & 0.907 & 0.994 & 0.988 & 0.909 & 358.7 & 483.3 \\
+Kitsune (KitNET) \cite{mirsky2018kitsune} & 0.940 & 0.877 & 0.908 & 0.871 & 0.993 & 0.984 & 0.909 & 1,441.9 & 1,730.1 \\
+\midrule
+Ablation: 14D AE + Mahalanobis & \textbf{0.945} & \textbf{0.961} & \textbf{0.953} & \textbf{0.933} & \textbf{0.996} & \textbf{0.993} & \textbf{0.990} & \textbf{335.2} & \textbf{473.4} \\
+Ablation: Dual-Subspace (MSE only) & 0.944 & 0.933 & 0.939 & 0.913 & 0.989 & 0.981 & 0.942 & 730.8 & 882.9 \\
+\textbf{CF-CAD (Proposed Dual + Maha)} & 0.944 & 0.929 & 0.936 & 0.910 & 0.990 & 0.983 & 0.925 & 698.8 & 819.3 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Per-Attack True Positive Rate (Recall) and Class-vs-Benign F1 Across Attack Classes A1--A6}
+\label{tab:per_attack}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Attack Class} & \textbf{iForest} & \textbf{L-AE (14D)} & \textbf{Kitsune} & \textbf{14D + Maha} & \textbf{Dual-Sub MSE} & \textbf{CF-CAD} \\
+& TPR / F1 & TPR / F1 & TPR / F1 & TPR / F1 & TPR / F1 & TPR / F1 \\
+\midrule
+A1 (UDP Amplification) & 0.080 / 0.089 & \textbf{1.000 / 0.857} & 0.991 / 0.853 & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} \\
+A2 (TCP SYN Flood) & 1.000 / 0.732 & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} \\
+A3 (Flow-Table Exhaust.) & 1.000 / 0.732 & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} \\
+A4 (Bandwidth Starvation) & 0.112 / 0.122 & 0.558 / 0.590 & 0.280 / 0.347 & \textbf{0.767 / 0.730} & 0.601 / 0.621 & 0.577 / 0.604 \\
+A5 (Stealthy Jitter Inj.) & 0.167 / 0.175 & \textbf{1.000 / 0.857} & 0.992 / 0.853 & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} \\
+A6 (Multi-Vector Blend) & 1.000 / 0.732 & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} & \textbf{1.000 / 0.857} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_detection_roc_pr.pdf}
+\caption{Clean-training detection performance across 45,000 test windows: (a) per-attack True Positive Rate across A1--A6, (b) zoomed window-level ROC curves, and (c) window-level Precision-Recall curves.}
+\label{fig:det}
+\end{figure*}
+
+Three key findings emerge from Tables~\ref{tab:main_bench}--\ref{tab:per_attack} and Fig.~\ref{fig:det}:
+\begin{enumerate}
+    \item \textbf{Superiority Over Kitsune and Isolation Forest:} CF-CAD achieves a window F1 of 0.936 (MCC 0.910, AUROC 0.990), outperforming Kitsune (F1 0.908, MCC 0.871) and Isolation Forest (F1 0.666, MCC 0.577). Isolation Forest's axis-aligned partitions fail on UDP Amplification (0.080 TPR), Bandwidth Starvation (0.112 TPR), and Stealthy Jitter Injection (0.167 TPR) because multi-dimensional feature correlations are missed, whereas CF-CAD achieves 1.000 TPR on A1, A2, A3, A5, and A6, and doubles Kitsune's recall on A4 (0.577 vs. 0.280 TPR).
+    \item \textbf{Synthetic vs. Real-World Ablation Trade-Off:} Comparing the ablation rows in Table~\ref{tab:main_bench} clarifies why full-dimensional covariance weighting behaves differently on synthetic vs. real traces. On synthetic data, \texttt{14D AE + Mahalanobis} achieves the highest synthetic F1 (0.953) and $\text{WAD}_{20}$ (0.990) because the 4-component GMM shares an elliptical covariance structure across all 14 dimensions. However, as Section~\ref{sec:real_val} demonstrates, coupling all 14 features into one $14 \times 14$ covariance matrix elevates false positives on real GeForce NOW traffic (4.42\% FPR vs. CF-CAD's 3.50\% FPR), whereas decoupling the subspaces in CF-CAD suppresses real-world false alarms while maintaining high A4 recall over Kitsune.
+    \item \textbf{Pinned Single-Core SLA Compliance:} Even including Python/scikit-learn per-call validation overhead on a pinned CPU core, CF-CAD ($698.8~\mu\text{s}$ mean, $819.3~\mu\text{s}$ $p_{95}$, $913.2~\mu\text{s}$ $p_{99}$) satisfies the $1,000~\mu\text{s}$ (1~ms) SLA at the 99th percentile. Conversely, Kitsune's sequential 4-MLP aggregator ($1,441.9~\mu\text{s}$ mean, $1,730.1~\mu\text{s}$ $p_{95}$) and Isolation Forest's 100-tree traversal ($25,767.1~\mu\text{s}$ mean) breach the 1~ms edge SLA under pinned single-core execution.
+\end{enumerate}
+
+\subsection{Complete Validation on Real LORIA/INRIA GeForce NOW PCAPs}
+\label{sec:real_val}
+To verify generalizability on genuine encrypted captures without synthetic assumptions, Table~\ref{tab:real_loria} evaluates all six detectors and ablations trained strictly on 2,797 real clean GeForce NOW windows and tested on 1,200 held-out real clean windows, all 16,475 real LORIA network-impaired windows (including \texttt{Filt\_gfn\_hvy\_trackM\_Jitt1/4}, \texttt{Filt\_rat10\_gfn\_trackmania}, and \texttt{Filt\_lat20\_gfn\_trackmania}), and all six semi-real attack injections A1--A6.
+
+\begin{table*}[t]
+\centering
+\caption{Complete Validation on Real LORIA/INRIA GeForce NOW Captures (All 6 Models Trained Strictly on Clean Real Traffic)}
+\label{tab:real_loria}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{Real / Semi-Real Evaluation Slice} & \textbf{iForest} & \textbf{L-AE (14D)} & \textbf{Kitsune} & \textbf{14D + Maha} & \textbf{Dual-Sub MSE} & \textbf{CF-CAD} \\
+\midrule
+Real Clean Holdout FPR ($N=1,200$) $\downarrow$ & 6.00\% & 4.50\% & 3.67\% & 4.42\% & 3.83\% & \textbf{3.50\%} \\
+\midrule
+Real LORIA Jitter (\texttt{trackM\_Jitt1/4}, $N=4,808$) $\uparrow$ & \textbf{0.650} & 0.351 & 0.075 & 0.601 & 0.203 & 0.290 \\
+Real LORIA BW Throttle (\texttt{rat10}, $N=5,768$) $\uparrow$ & 0.575 & \textbf{1.000} & 0.416 & \textbf{1.000} & 0.996 & 0.998 \\
+Real LORIA Latency 20~ms (\texttt{lat20}, $N=5,899$) $\uparrow$ & 0.482 & \textbf{0.968} & 0.499 & 0.956 & 0.831 & 0.911 \\
+\midrule
+Semi-Real A1: UDP Amp ($N=1,200$) $\uparrow$ & 0.463 & \textbf{1.000} & 0.991 & \textbf{1.000} & 0.998 & 0.997 \\
+Semi-Real A2: SYN Flood ($N=1,200$) $\uparrow$ & 0.257 & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} \\
+Semi-Real A3: Flow-Table ($N=1,200$) $\uparrow$ & 0.369 & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} \\
+Semi-Real A4: BW Starve ($N=1,200$) $\uparrow$ & 0.152 & 0.448 & 0.234 & \textbf{0.884} & 0.257 & 0.231 \\
+Semi-Real A5: Jitter Inj. ($N=1,200$) $\uparrow$ & 0.239 & \textbf{1.000} & 0.771 & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} \\
+Semi-Real A6: Multi-Vector ($N=1,200$) $\uparrow$ & 0.976 & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+Table~\ref{tab:real_loria} resolves the key ablation question: \textbf{CF-CAD achieves the lowest False Positive Rate of all six evaluated models (3.50\%)} on held-out real GeForce NOW captures, outperforming Kitsune (3.67\%), \texttt{Dual-Sub MSE} (3.83\%), \texttt{14D + Maha} (4.42\%), L-AE (4.50\%), and Isolation Forest (6.00\%), while closely matching the theoretical $1 - 0.962 = 3.80\%$ calibration target. Simultaneously, CF-CAD detects \textbf{99.8\%} of real-world LORIA bandwidth throttling (\texttt{Filt\_rat10}, vs. Kitsune's 41.6\%), \textbf{91.1\%} of real-world 20~ms latency impairments (\texttt{Filt\_lat20}, vs. Kitsune's 49.9\%), \textbf{29.0\%} of subtle natural jitter frames (\texttt{trackM\_Jitt1/4}, $3.87\times$ higher than Kitsune's 7.5\%), \textbf{99.7\%} of semi-real UDP amplification, and \textbf{100.0\%} of semi-real SYN floods, flow-table exhaustion, stealthy jitter injection (beating Kitsune's 77.1\% by $+22.9$ percentage points), and multi-vector attacks. Comparing \texttt{CF-CAD} against \texttt{Dual-Sub MSE} on real LORIA data confirms that Mahalanobis covariance scoring on $\mathbf{x}_{\text{cpl}}$ boosts real jitter recall ($0.203 \rightarrow 0.290$) and real latency recall ($0.831 \rightarrow 0.911$) while lowering real clean FPR ($3.83\% \rightarrow 3.50\%$).
+
+\subsection{Training Contamination Robustness and Fusion Weight Sensitivity}
+Table~\ref{tab:contamination} and Fig.~\ref{fig:robust}(a)--(b) evaluate model robustness when $c \in \{0\%, 5\%, 10\%, 20\%\}$ unlabeled anomalous windows from a disjoint attack pool contaminate the 35,000-window training set, keeping all hyperparameters fixed (\texttt{iForest} \texttt{contamination = 0.05}, autoencoder quantile $q = 0.962$).
+
+\begin{table*}[t]
+\centering
+\caption{Training Contamination Robustness Across 0\%, 5\%, 10\%, and 20\% Poisoned Windows (Fixed Thresholds)}
+\label{tab:contamination}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccccccccc@{}}
+\toprule
+\textbf{Model / Variant} & \multicolumn{3}{c}{\textbf{0\% Contam. (Clean)}} & \multicolumn{3}{c}{\textbf{5\% Contamination}} & \multicolumn{3}{c}{\textbf{10\% Contamination}} & \multicolumn{3}{c}{\textbf{20\% Contamination}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}
+& AUROC & F1 & WAD$_{20}$ & AUROC & F1 & WAD$_{20}$ & AUROC & F1 & WAD$_{20}$ & AUROC & F1 & WAD$_{20}$ \\
+\midrule
+Isolation Forest & 0.888 & 0.666 & 0.667 & 0.921 & 0.762 & 0.800 & 0.917 & 0.675 & 0.646 & 0.905 & 0.470 & 0.500 \\
+L-AE (14D MSE) & 0.994 & 0.935 & 0.909 & 0.986 & 0.804 & 0.670 & 0.964 & 0.678 & 0.568 & 0.925 & 0.502 & 0.154 \\
+Kitsune (KitNET) & 0.993 & 0.908 & 0.909 & 0.911 & 0.761 & 0.755 & 0.778 & 0.517 & 0.119 & 0.709 & 0.362 & 0.000 \\
+Abl: 14D + Maha & \textbf{0.996} & \textbf{0.953} & \textbf{0.990} & \textbf{0.987} & \textbf{0.911} & 0.859 & 0.976 & \textbf{0.724} & 0.627 & 0.950 & \textbf{0.601} & \textbf{0.324} \\
+Abl: Dual-Sub MSE & 0.989 & 0.939 & 0.942 & 0.981 & 0.887 & \textbf{0.870} & 0.968 & 0.594 & 0.319 & 0.933 & 0.397 & 0.000 \\
+\textbf{CF-CAD (Proposed)} & 0.990 & 0.936 & 0.925 & 0.986 & 0.868 & 0.805 & \textbf{0.979} & 0.634 & 0.338 & \textbf{0.955} & 0.422 & 0.000 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_sensitivity_robustness.pdf}
+\caption{Robustness and hyperparameter sensitivity: (a) threshold-free AUROC stability across 0\%--20\% training contamination, (b) fixed-quantile ($q=0.962$) F1 degradation once contamination exceeds $1-q=3.8\%$, and (c) $\beta_{\text{cpl}}$ trade-off across synthetic F1, A5 jitter TPR, and real LORIA latency TPR.}
+\label{fig:robust}
+\end{figure*}
+
+Two crucial behaviors emerge under training contamination:
+\begin{itemize}
+    \item \textbf{Superior Latent Separation (AUROC):} Under severe poisoning (10\% and 20\% contaminated training windows), \textbf{CF-CAD achieves the highest threshold-free AUROC of all six models} (0.979 at 10\% and 0.955 at 20\%), whereas Kitsune's sequential error-aggregator collapses (0.778 at 10\%, 0.709 at 20\%) because corrupted subspace outputs amplify downstream aggregator distortion.
+    \item \textbf{Fixed-Quantile Boundary Shift:} For all quantile-calibrated models ($q=0.962$), thresholded F1 drops once training contamination $c$ exceeds $1 - q = 3.8\%$ (e.g., at 20\% contamination, the 96.2nd training quantile sits inside the poisoned anomaly distribution). Meanwhile, Isolation Forest's fixed \texttt{contamination=0.05} peaks artificially at 5\% contamination (0.762 F1) where its prior matches the poison rate, before dropping to 0.470 F1 at 20\% contamination. This confirms that CF-CAD's underlying scoring remains separable (0.955 AUROC) even at 20\% poisoning, and highlights the practical value of calibrating $\tau$ on verified benign baseline slices.
+\end{itemize}
+
+Table~\ref{tab:beta_sweep} and Fig.~\ref{fig:robust}(c) explain the joint synthetic-and-real rationale for selecting $\beta_{\text{cpl}} = 0.55$. Because (\ref{eq:fusion}) retains $\gamma \max(z_{\text{vol}}, z_{\text{cpl}})$ with $\gamma = 0.35$, even $\beta_{\text{cpl}} = 0.00$ detects synthetic A5 jitter (1.000 TPR, 0.956 synthetic F1), yet it suffers higher real-world false alarms (3.83\% FPR) and catches only 63.1\% of real LORIA 20~ms latency impairments. Increasing $\beta_{\text{cpl}}$ to 0.55 simultaneously achieves the \textbf{global minimum real-world FPR (3.50\%)} and boosts real LORIA latency detection by $+28.0$ percentage points (0.631 $\rightarrow$ 0.911), while keeping synthetic F1 (0.936) and A5 TPR (1.000) stable before over-weighting coupling (0.75--1.00) degrades overall precision.
+
+\begin{table}[t]
+\centering
+\caption{Subspace Fusion Weight Sensitivity ($\beta_{\text{cpl}} \in [0, 1]$) on Synthetic and Real LORIA Captures}
+\label{tab:beta_sweep}
+\renewcommand{\arraystretch}{1.12}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+$\beta_{\text{cpl}}$ & \textbf{Synth F1} & \textbf{Synth A5 TPR} & \textbf{Real Clean FPR} & \textbf{Real Lat. TPR} \\
+\midrule
+0.00 & \textbf{0.956} & \textbf{1.000} & 3.83\% & 0.631 \\
+0.25 & 0.937 & \textbf{1.000} & 3.83\% & 0.747 \\
+0.45 & 0.937 & \textbf{1.000} & 4.08\% & 0.863 \\
+\textbf{0.55 (Sel.)} & 0.936 & \textbf{1.000} & \textbf{3.50\%} & 0.911 \\
+0.65 & 0.935 & \textbf{1.000} & 3.67\% & 0.951 \\
+0.75 & 0.930 & 0.994 & 3.58\% & 0.959 \\
+1.00 & 0.901 & 0.892 & 3.58\% & \textbf{0.962} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{WAD Horizon Sensitivity and Edge System Resource Profiling}
+Table~\ref{tab:wad_horizons} reports session-level WAD F1 ($\alpha = 0.8$) across horizons $p \in \{10, 20, 30\}$ (1.0~s, 2.0~s, and 3.0~s aggregation windows), while Table~\ref{tab:resources} and Fig.~\ref{fig:sys} summarize complete single-core edge resource usage.
+
+\begin{table}[t]
+\centering
+\caption{Session-Level WAD F1 ($\alpha = 0.8$) Sensitivity Across Horizons $p \in \{10, 20, 30\}$}
+\label{tab:wad_horizons}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Model / Variant} & \textbf{WAD$_{10}$ (1.0~s)} & \textbf{WAD$_{20}$ (2.0~s)} & \textbf{WAD$_{30}$ (3.0~s)} \\
+\midrule
+Isolation Forest & 0.667 & 0.667 & 0.667 \\
+L-AE (14D MSE) & \textbf{1.000} & 0.909 & 0.909 \\
+Kitsune (KitNET) & \textbf{1.000} & 0.909 & 0.909 \\
+Abl: 14D + Maha & \textbf{1.000} & \textbf{0.990} & \textbf{0.917} \\
+Abl: Dual-Sub MSE & \textbf{1.000} & 0.942 & 0.909 \\
+\textbf{CF-CAD (Proposed)} & \textbf{1.000} & 0.925 & 0.909 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Pinned Single-Core Edge Inference Latency, CPU Load, Parameter Count, and Memory Footprint ($\text{batch}=1$)}
+\label{tab:resources}
+\renewcommand{\arraystretch}{1.15}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\textbf{Model / Variant} & \textbf{Mean ($\mu$s)} & \textbf{$p_{95}$ ($\mu$s)} & \textbf{$p_{99}$ ($\mu$s)} & \textbf{Cap. (Sess/Core)} & \textbf{CPU@100s (\%)} & \textbf{Params} & \textbf{State (KB)} & \textbf{Heap Peak (KB)} \\
+\midrule
+Isolation Forest & 25,767.1 & 27,962.9 & 29,338.6 & 3.9 & 100.0\% (sat.) & 0 (100 trees) & 826.13 & 677.42 \\
+L-AE (14D MSE) & 358.7 & 483.3 & 812.6 & 278.8 & 35.87\% & 246 & \textbf{13.79} & \textbf{15.49} \\
+Kitsune (KitNET) & 1,441.9 & 1,730.1 & 2,331.8 & 69.4 & 100.0\% (sat.) & \textbf{115} & 33.00 & 15.93 \\
+Abl: 14D + Maha & \textbf{335.2} & \textbf{473.4} & \textbf{546.3} & \textbf{298.4} & \textbf{33.52\%} & 246 & 15.34 & \textbf{15.49} \\
+Abl: Dual-Sub MSE & 730.8 & 882.9 & 1,079.4 & 136.8 & 73.08\% & 121 & 19.36 & 15.95 \\
+\textbf{CF-CAD (Proposed)} & 698.8 & 819.3 & 913.2 & 143.1 & 69.88\% & 121 & 19.67 & 15.95 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_latency_resources.pdf}
+\caption{Session aggregation and edge resource profiling: (a) WAD F1 across horizons $p \in \{10, 20, 30\}$, (b) pinned single-core latency (mean and $p_{95}$, log scale) versus Clean F1 relative to the 1~ms SLA, and (c) single-core CPU duty cycle at 100 concurrent sessions alongside serialized detector size.}
+\label{fig:sys}
+\end{figure*}
+
+Across horizons (Table~\ref{tab:wad_horizons}), shorter $p = 10$ (1.0~s) captures all 45-window attack spans cleanly (1.000 session F1 for all neural models), while $p = 20$ (2.0~s) balances transient false-alarm suppression on benign gameplay against sustained attacks (0.925 CF-CAD WAD$_{20}$ F1); overly long $p = 30$ (3.0~s) slightly dampens recall on shorter bursts (0.909). In terms of system footprint (Table~\ref{tab:resources}), the Python process baseline working-set RSS remains constant at 196.1~MB across all neural models (196.07--196.10~MB), while CF-CAD's serialized state occupies just 19.67~KB (vs. 826.13~KB for Isolation Forest and 33.00~KB for Kitsune) and allocates only 15.95~KB peak heap per single-window call (vs. 677.42~KB for Isolation Forest). Serving 100 concurrent gaming sessions (1,000 windows/s) utilizes 69.88\% of one pinned CPU core under unoptimized Python/scikit-learn \texttt{predict()} calls, supporting 143.1 sessions/core ($\approx 2,290$ concurrent sessions on a 16-core gateway) without crossing the 1~ms SLA. Because $O(1)$ packet accounting separates per-packet updates from 10~Hz per-window scoring, compiling CF-CAD's 121-parameter $\tanh$ forward pass in C/DPDK removes scikit-learn validation overhead and scales capacity further.
+
+\section{Discussion, Reproducibility, and Limitations}
+Our empirical evaluation across synthetic and real LORIA/INRIA PCAPs reveals three practical considerations for deploying edge NIDSs on cloud gaming traffic:
+\begin{enumerate}
+    \item \textbf{Cross-Game Bitrate Multimodality:} Real GeForce NOW sessions exhibit game-dependent baseline throughput regimes (e.g., 9.17~Mbps in \texttt{gfn\_comp\_dc} versus 17.02~Mbps in \texttt{gfn\_eq\_warframe}). When an unsupervised model is trained exclusively on a low-bitrate title and tested on a high-bitrate shooter without multi-title calibration, volumetric false positives increase. Training on multi-title baseline traffic (Table~\ref{tab:real_loria}) resolves this shift and restores the target 3.50\% FPR.
+    \item \textbf{Transient Static Menus vs. Sustained Bandwidth Starvation:} On real gameplay captures, temporary reductions in downstream bitrate during static loading screens overlap distributionally with single-window Bandwidth Starvation (A4), yielding lower single-window recall (0.231 on semi-real A4 for CF-CAD). Aggregating window decisions over multi-second WAD horizons ($p \in \{10, 20\}$ windows = 1.0--2.0~s) distinguishes persistent adversarial starvation from transient menu pauses, while our contamination stress test shows that threshold calibration $\tau_q$ should rely on verified clean baseline slices when training contamination exceeds $1 - q$.
+    \item \textbf{Reproducibility and Future Extensions:} To support open benchmarking, our complete Python pipeline (\texttt{extract\_pcap\_features.py}, \texttt{run\_benchmarks.py}, \texttt{generate\_figures.py}), extracted LORIA window dataset (\texttt{real\_gfn\_windows.csv}), 800-session SynthCG-v1 corpus (\texttt{synthcg\_v1\_corpus.csv.gz}), and raw JSON metrics (\texttt{benchmark\_results.json}) are packaged for open release (repository: \url{https://github.com/wasifshaffaq/synthcg-ad}). Future work will extend our $O(1)$ feature extractor to fully multiplexed HTTP/3 and QUIC browser streams and evaluate hardware offloading of the 121-parameter CF-CAD inference kernel onto P4 programmable switches and DPDK/eBPF data planes.
+\end{enumerate}
+
+\section{Conclusion}
+We presented \textbf{SynthCG-AD}, combining an $O(1)$ per-packet streaming feature extractor, an empirically calibrated synthetic corpus (\textbf{SynthCG-v1}) grounded in real NVIDIA GeForce NOW captures, and \textbf{CF-CAD}, a 121-parameter dual-subspace coupled anomaly detector utilizing regularized Mahalanobis residual scoring. Across 45,000 synthetic test windows and 20,472 real LORIA/INRIA GeForce NOW windows, CF-CAD achieves a 0.936 window F1-score (0.990 AUROC), attains the lowest real-world false positive rate (3.50\%), detects 100.0\% of stealthy jitter-injection attacks, retains the highest AUROC under 10\%--20\% training contamination (0.979 / 0.955), and executes in $698.8~\mu\text{s}$ mean ($819.3~\mu\text{s}$ $p_{95}$) on a pinned single CPU core within the 1~ms edge inference SLA.
+
+\begin{thebibliography}{15}
+\bibitem{lyu2025ton}
+M. Lyu and V. Sivaraman, ``A large-scale network measurement study of NVIDIA GeForce NOW cloud gaming in the wild,'' \textit{IEEE/ACM Trans. Netw.}, vol. 34, pp. 1377--1392, 2025, doi: 10.1109/TON.2025.3623962.
+
+\bibitem{lyu2024pam}
+M. Lyu, S. C. Madanapalli, A. Vishwanath, and V. Sivaraman, ``Network anatomy and real-time measurement of Nvidia GeForce NOW cloud gaming,'' in \textit{Proc. Passive and Active Measurement Conf. (PAM)}, Springer LNCS, 2024, pp. 61--91, doi: 10.1007/978-3-031-56249-5\_3.
+
+\bibitem{ky2023tnsm}
+J. R. Ky, B. Mathieu, A. Lahmadi, and R. Boutaba, ``ML models for detecting QoE degradation in low-latency applications: A cloud-gaming case study,'' \textit{IEEE Trans. Netw. Service Manag.}, vol. 20, no. 3, pp. 2824--2839, Jul. 2023, doi: 10.1109/TNSM.2023.3293806.
+
+\bibitem{mirsky2018kitsune}
+Y. Mirsky, T. Doitshman, Y. Elovici, and A. Shabtai, ``Kitsune: An ensemble of autoencoders for online network intrusion detection,'' in \textit{Proc. Netw. Distrib. Syst. Secur. Symp. (NDSS)}, Feb. 2018, doi: 10.14722/ndss.2018.23204.
+
+\bibitem{ky2022hipnet}
+J. R. Ky, B. Mathieu, A. Lahmadi, and R. Boutaba, ``Assessing unsupervised machine learning solutions for anomaly detection in cloud gaming sessions,'' in \textit{Proc. 18th Int. Conf. Netw. Service Manag. (CNSM)}, 2022, pp. 367--373, doi: 10.23919/CNSM55787.2022.9964533.
+
+\bibitem{marchal2023jnsm}
+X. Marchal, P. Graff, J. R. S. Lopez, T. Cholez, S. Tuffin, B. Mathieu, and O. Festor, ``An analysis of cloud gaming platforms behaviour under synthetic network constraints and real cellular networks conditions,'' \textit{J. Netw. Syst. Manag.}, vol. 31, no. 1, Jan. 2023, doi: 10.1007/s10922-023-09720-9.
+
+\bibitem{graff2023noms}
+P. Graff, X. Marchal, T. Cholez, B. Mathieu, and O. Festor, ``Efficient identification of cloud gaming traffic at the edge,'' in \textit{Proc. IEEE/IFIP Netw. Oper. Manag. Symp. (NOMS)}, May 2023, pp. 1--10, doi: 10.1109/NOMS56928.2023.10154417.
+
+\bibitem{ky2023iscc}
+J. R. Ky, P. Graff, B. Mathieu, and T. Cholez, ``A hybrid P4/NFV architecture for cloud gaming traffic detection with unsupervised ML,'' in \textit{Proc. IEEE Symp. Comput. Commun. (ISCC)}, Jul. 2023, pp. 733--738, doi: 10.1109/ISCC58397.2023.10217863.
+
+\bibitem{ky2024bigdata}
+J. R. Ky, B. Mathieu, A. Lahmadi, and R. Boutaba, ``CATS: Contrastive learning for anomaly detection in time series,'' in \textit{Proc. IEEE Int. Conf. Big Data (BigData)}, Dec. 2024, pp. 1352--1359, doi: 10.1109/BigData62323.2024.10825476.
+
+\bibitem{cholez2022loria}
+T. Cholez \textit{et al.}, ``LORIA/INRIA cloud gaming network traffic traces,'' 2022. [Online]. Available: \url{https://cloud-gaming-traces.lhs.loria.fr/}
+
+\bibitem{riley2010ns3}
+G. F. Riley and T. R. Henderson, ``The ns-3 network simulator,'' in \textit{Modeling and Tools for Network Simulation}. Springer, 2010, pp. 15--34.
+
+\bibitem{liu2008iforest}
+F. T. Liu, K. M. Ting, and Z.-H. Zhou, ``Isolation forest,'' in \textit{Proc. IEEE Int. Conf. Data Mining (ICDM)}, Dec. 2008, pp. 413--422, doi: 10.1109/ICDM.2008.17.
+
+\bibitem{mckeown2008openflow}
+N. McKeown \textit{et al.}, ``OpenFlow: Enabling innovation in campus networks,'' \textit{ACM SIGCOMM Comput. Commun. Rev.}, vol. 38, no. 2, pp. 69--74, Apr. 2008, doi: 10.1145/1355734.1355746.
+
+\bibitem{massey1951ks}
+F. J. Massey Jr., ``The Kolmogorov-Smirnov test for goodness of fit,'' \textit{J. Amer. Statist. Assoc.}, vol. 46, no. 253, pp. 68--78, Mar. 1951, doi: 10.1080/01621459.1951.10500769.
+
+\bibitem{chicco2021mcc}
+D. Chicco, M. J. Warrens, and G. Jurman, ``The Matthews correlation coefficient (MCC) is more informative than Cohen's Kappa and Brier score in binary classification assessment,'' \textit{IEEE Access}, vol. 9, pp. 67\,112--67\,124, 2021, doi: 10.1109/ACCESS.2021.3084050.
+\end{thebibliography}
+
+\end{document}

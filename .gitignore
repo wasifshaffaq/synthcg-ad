@@ -1,0 +1,14 @@
+# Original draft/audit notes
+The complete, corrected LaTeX manus.txt
+user_pasted_clipboard_long_content_as_file_In its current state.txt
+
+# OS & Python cache
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+*.log
+*.aux
+*.bbl
+*.blg
+*.out

@@ -1,0 +1,85 @@
+Loaded 20472 real GeForce NOW windows (Clean Train=2797, Clean Holdout=1200).
+
+====================================================================================
+TABLE III: NON-CIRCULAR REALISM VALIDATION (HELD-OUT REAL GFN VS. SYNTHCG-V1)
+====================================================================================
+Downstream Video IAT (ms)            | N=500 | KS D=0.1320 | p=0.0003 | RMSE=1.0684 | CDF R^2=84.89%
+Upstream User Input IAT (ms)         | N=500 | KS D=0.1900 | p=0.0000 | RMSE=0.6328 | CDF R^2=82.05%
+Downstream Video Throughput (Mbps)   | N=500 | KS D=0.1380 | p=0.0001 | RMSE=3.5883 | CDF R^2=88.44%
+
+====================================================================================
+TABLE IV & V & IX: CLEAN-TRAINING BENCHMARK, ABLATIONS, WAD HORIZONS & LATENCY
+====================================================================================
+Isolation Forest    | P=0.821 R=0.560 F1=0.666 MCC=0.577 | AUROC=0.888 AUPRC=0.739 | WAD(10/20/30)=0.667/0.667/0.667 | Lat=20182.7/21703.9 us | CPU@100s=100.00% | Params=0 State=826.13KB
+L-AE (14D MSE)      | P=0.943 R=0.926 F1=0.935 MCC=0.907 | AUROC=0.994 AUPRC=0.988 | WAD(10/20/30)=1.000/0.909/0.909 | Lat=312.1/404.4 us | CPU@100s=31.21% | Params=246 State=13.79KB
+Abl: 14D + Maha     | P=0.945 R=0.961 F1=0.953 MCC=0.933 | AUROC=0.996 AUPRC=0.993 | WAD(10/20/30)=1.000/0.990/0.917 | Lat=296.8/378.6 us | CPU@100s=29.68% | Params=246 State=15.34KB
+Kitsune (KitNET)    | P=0.940 R=0.877 F1=0.908 MCC=0.871 | AUROC=0.993 AUPRC=0.984 | WAD(10/20/30)=1.000/0.909/0.909 | Lat=1312.7/1596.6 us | CPU@100s=100.00% | Params=115 State=33.00KB
+Abl: Dual-Sub MSE   | P=0.944 R=0.933 F1=0.939 MCC=0.913 | AUROC=0.989 AUPRC=0.981 | WAD(10/20/30)=1.000/0.942/0.909 | Lat=619.3/765.8 us | CPU@100s=61.93% | Params=121 State=19.36KB
+CF-CAD (Proposed)   | P=0.944 R=0.929 F1=0.936 MCC=0.910 | AUROC=0.990 AUPRC=0.983 | WAD(10/20/30)=1.000/0.925/0.909 | Lat=615.2/775.0 us | CPU@100s=61.52% | Params=121 State=19.67KB
+
+====================================================================================
+TABLE V: PER-ATTACK DETECTION RATE (TPR / RECALL) & CLASS F1 ACROSS A1..A6
+====================================================================================
+A1 (UDP Amp)    | Isolation=0.080 | L-AE (14D=1.000 | Abl: 14D =1.000 | Kitsune (=0.991 | Abl: Dual=1.000 | CF-CAD (P=1.000 | 
+A2 (SYN Flood)  | Isolation=1.000 | L-AE (14D=1.000 | Abl: 14D =1.000 | Kitsune (=1.000 | Abl: Dual=1.000 | CF-CAD (P=1.000 | 
+A3 (Flow-Table) | Isolation=1.000 | L-AE (14D=1.000 | Abl: 14D =1.000 | Kitsune (=1.000 | Abl: Dual=1.000 | CF-CAD (P=1.000 | 
+A4 (BW Starve)  | Isolation=0.112 | L-AE (14D=0.558 | Abl: 14D =0.767 | Kitsune (=0.280 | Abl: Dual=0.601 | CF-CAD (P=0.577 | 
+A5 (Jitter Inj) | Isolation=0.167 | L-AE (14D=1.000 | Abl: 14D =1.000 | Kitsune (=0.992 | Abl: Dual=1.000 | CF-CAD (P=1.000 | 
+A6 (Multi-Vec)  | Isolation=1.000 | L-AE (14D=1.000 | Abl: 14D =1.000 | Kitsune (=1.000 | Abl: Dual=1.000 | CF-CAD (P=1.000 | 
+
+====================================================================================
+TABLE VI: COMPLETE VALIDATION ON REAL LORIA/INRIA GEFORCE NOW PCAPS (ALL 6 MODELS)
+====================================================================================
+Clean Holdout FPR (N=1200): {'Isolation Forest': 6.0, 'L-AE (14D MSE)': 4.5, 'Abl: 14D + Maha': 4.42, 'Kitsune (KitNET)': 3.67, 'Abl: Dual-Sub MSE': 3.83, 'CF-CAD (Proposed)': 3.5}
+real_jitter      (N=4808): {'Isolation Forest': 0.65, 'L-AE (14D MSE)': 0.351, 'Abl: 14D + Maha': 0.601, 'Kitsune (KitNET)': 0.075, 'Abl: Dual-Sub MSE': 0.203, 'CF-CAD (Proposed)': 0.29}
+real_bw_throttle (N=5768): {'Isolation Forest': 0.575, 'L-AE (14D MSE)': 1.0, 'Abl: 14D + Maha': 1.0, 'Kitsune (KitNET)': 0.416, 'Abl: Dual-Sub MSE': 0.996, 'CF-CAD (Proposed)': 0.998}
+real_latency     (N=5899): {'Isolation Forest': 0.482, 'L-AE (14D MSE)': 0.968, 'Abl: 14D + Maha': 0.956, 'Kitsune (KitNET)': 0.499, 'Abl: Dual-Sub MSE': 0.831, 'CF-CAD (Proposed)': 0.911}
+Semi-Real A1 (UDP Amp)    (N=1200): {'Isolation Forest': 0.463, 'L-AE (14D MSE)': 1.0, 'Abl: 14D + Maha': 1.0, 'Kitsune (KitNET)': 0.991, 'Abl: Dual-Sub MSE': 0.998, 'CF-CAD (Proposed)': 0.997}
+Semi-Real A2 (SYN Flood)  (N=1200): {'Isolation Forest': 0.257, 'L-AE (14D MSE)': 1.0, 'Abl: 14D + Maha': 1.0, 'Kitsune (KitNET)': 1.0, 'Abl: Dual-Sub MSE': 1.0, 'CF-CAD (Proposed)': 1.0}
+Semi-Real A3 (Flow-Table) (N=1200): {'Isolation Forest': 0.369, 'L-AE (14D MSE)': 1.0, 'Abl: 14D + Maha': 1.0, 'Kitsune (KitNET)': 1.0, 'Abl: Dual-Sub MSE': 1.0, 'CF-CAD (Proposed)': 1.0}
+Semi-Real A4 (BW Starve)  (N=1200): {'Isolation Forest': 0.152, 'L-AE (14D MSE)': 0.448, 'Abl: 14D + Maha': 0.884, 'Kitsune (KitNET)': 0.234, 'Abl: Dual-Sub MSE': 0.257, 'CF-CAD (Proposed)': 0.231}
+Semi-Real A5 (Jitter Inj) (N=1200): {'Isolation Forest': 0.239, 'L-AE (14D MSE)': 1.0, 'Abl: 14D + Maha': 1.0, 'Kitsune (KitNET)': 0.771, 'Abl: Dual-Sub MSE': 1.0, 'CF-CAD (Proposed)': 1.0}
+Semi-Real A6 (Multi-Vec)  (N=1200): {'Isolation Forest': 0.976, 'L-AE (14D MSE)': 1.0, 'Abl: 14D + Maha': 1.0, 'Kitsune (KitNET)': 1.0, 'Abl: Dual-Sub MSE': 1.0, 'CF-CAD (Proposed)': 1.0}
+
+====================================================================================
+TABLE VII: SUBSPACE FUSION WEIGHT SENSITIVITY (BETA_CPL)
+====================================================================================
+beta_cpl=0.00 | Synth F1=0.956 | A5 TPR=1.000 | Real FPR=3.83% | Real Lat TPR=0.631
+beta_cpl=0.25 | Synth F1=0.937 | A5 TPR=1.000 | Real FPR=3.83% | Real Lat TPR=0.747
+beta_cpl=0.45 | Synth F1=0.937 | A5 TPR=1.000 | Real FPR=4.08% | Real Lat TPR=0.863
+beta_cpl=0.55 | Synth F1=0.936 | A5 TPR=1.000 | Real FPR=3.50% | Real Lat TPR=0.911
+beta_cpl=0.65 | Synth F1=0.935 | A5 TPR=1.000 | Real FPR=3.67% | Real Lat TPR=0.951
+beta_cpl=0.75 | Synth F1=0.930 | A5 TPR=0.994 | Real FPR=3.58% | Real Lat TPR=0.959
+beta_cpl=1.00 | Synth F1=0.901 | A5 TPR=0.892 | Real FPR=3.58% | Real Lat TPR=0.962
+
+====================================================================================
+TABLE VIII: TRAINING CONTAMINATION ROBUSTNESS (0%, 5%, 10%, 20% — FIXED THRESHOLDS)
+====================================================================================
+--- Contamination 0% (benign=35000, anom=0) ---
+  Isolation Forest    | F1=0.666 | MCC=0.577 | AUROC=0.888 | AUPRC=0.739 | WAD20=0.667 | A5=0.167
+  L-AE (14D MSE)      | F1=0.935 | MCC=0.907 | AUROC=0.994 | AUPRC=0.988 | WAD20=0.909 | A5=1.000
+  Abl: 14D + Maha     | F1=0.953 | MCC=0.933 | AUROC=0.996 | AUPRC=0.993 | WAD20=0.990 | A5=1.000
+  Kitsune (KitNET)    | F1=0.908 | MCC=0.871 | AUROC=0.993 | AUPRC=0.984 | WAD20=0.909 | A5=0.992
+  Abl: Dual-Sub MSE   | F1=0.939 | MCC=0.913 | AUROC=0.989 | AUPRC=0.981 | WAD20=0.942 | A5=1.000
+  CF-CAD (Proposed)   | F1=0.936 | MCC=0.910 | AUROC=0.990 | AUPRC=0.983 | WAD20=0.925 | A5=1.000
+--- Contamination 5% (benign=33250, anom=1750) ---
+  Isolation Forest    | F1=0.762 | MCC=0.706 | AUROC=0.921 | AUPRC=0.838 | WAD20=0.800 | A5=0.207
+  L-AE (14D MSE)      | F1=0.804 | MCC=0.767 | AUROC=0.986 | AUPRC=0.972 | WAD20=0.670 | A5=0.589
+  Abl: 14D + Maha     | F1=0.911 | MCC=0.885 | AUROC=0.987 | AUPRC=0.978 | WAD20=0.859 | A5=0.706
+  Kitsune (KitNET)    | F1=0.761 | MCC=0.726 | AUROC=0.911 | AUPRC=0.881 | WAD20=0.755 | A5=0.972
+  Abl: Dual-Sub MSE   | F1=0.887 | MCC=0.856 | AUROC=0.981 | AUPRC=0.969 | WAD20=0.870 | A5=0.703
+  CF-CAD (Proposed)   | F1=0.868 | MCC=0.835 | AUROC=0.986 | AUPRC=0.974 | WAD20=0.805 | A5=0.558
+--- Contamination 10% (benign=31500, anom=3500) ---
+  Isolation Forest    | F1=0.675 | MCC=0.628 | AUROC=0.917 | AUPRC=0.812 | WAD20=0.646 | A5=0.103
+  L-AE (14D MSE)      | F1=0.678 | MCC=0.652 | AUROC=0.964 | AUPRC=0.932 | WAD20=0.568 | A5=0.380
+  Abl: 14D + Maha     | F1=0.724 | MCC=0.692 | AUROC=0.976 | AUPRC=0.963 | WAD20=0.627 | A5=0.391
+  Kitsune (KitNET)    | F1=0.517 | MCC=0.522 | AUROC=0.778 | AUPRC=0.739 | WAD20=0.119 | A5=0.629
+  Abl: Dual-Sub MSE   | F1=0.594 | MCC=0.582 | AUROC=0.968 | AUPRC=0.941 | WAD20=0.319 | A5=0.426
+  CF-CAD (Proposed)   | F1=0.634 | MCC=0.615 | AUROC=0.979 | AUPRC=0.954 | WAD20=0.338 | A5=0.427
+--- Contamination 20% (benign=28000, anom=7000) ---
+  Isolation Forest    | F1=0.470 | MCC=0.452 | AUROC=0.905 | AUPRC=0.767 | WAD20=0.500 | A5=0.000
+  L-AE (14D MSE)      | F1=0.502 | MCC=0.511 | AUROC=0.925 | AUPRC=0.876 | WAD20=0.154 | A5=0.329
+  Abl: 14D + Maha     | F1=0.601 | MCC=0.587 | AUROC=0.950 | AUPRC=0.910 | WAD20=0.324 | A5=0.363
+  Kitsune (KitNET)    | F1=0.362 | MCC=0.407 | AUROC=0.709 | AUPRC=0.629 | WAD20=0.000 | A5=0.368
+  Abl: Dual-Sub MSE   | F1=0.397 | MCC=0.393 | AUROC=0.933 | AUPRC=0.857 | WAD20=0.000 | A5=0.362
+  CF-CAD (Proposed)   | F1=0.422 | MCC=0.414 | AUROC=0.955 | AUPRC=0.888 | WAD20=0.000 | A5=0.342
